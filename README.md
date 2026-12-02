@@ -54,10 +54,11 @@ Ein Fenster als Test-Administrator, weitere als Test-Mitarbeiter öffnen.
 Ein-/Ausstempelungen erscheinen in der Teamübersicht nach maximal 30 Sekunden
 bei sichtbarem Tab. Mit Strg+C beenden.
 
-**Wichtig:** Die native Android-App akzeptiert ausschließlich HTTPS. Für Tests
-auf zwei Smartphones wäre deshalb zusätzlich ein vertrauenswürdiger
-HTTPS-Reverse-Proxy im privaten Testnetz mit passenden Zertifikaten erforderlich;
-der lokale HTTP-Testserver darf dafür nicht direkt ins Internet geöffnet werden.
+**Optionaler WLAN-Test:** Das Demo-Skript unterstützt jetzt auch eine konkrete
+private WLAN-IP mit TLS-Zertifikat und ausdrücklich erlaubtem Clientnetz.
+Ohne gültiges, vom Android-System vertrauenswürdiges HTTPS-Zertifikat bleibt
+der Test auf den lokalen PC beschränkt. Keine öffentliche Portfreigabe.
+Details: [Zwei Android-Geräte im privaten WLAN](docs/local-demo-https.md).
 
 ## Lokaler Test (Python 3.12+)
 
