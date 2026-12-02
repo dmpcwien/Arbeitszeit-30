@@ -584,33 +584,61 @@ def schedule_page(db, actor, target_id, csrf):
 
 
 def flags_for_user(db, user_id, now=None):
-    """Prüfhinweise, keine negativen Personal- oder Abwesenheitsbewertungen."""
+    """Read-only Hinweise für gebuchte Zeiten, einschließlich Nachtarbeit."""
     now = now or datetime.now(UTC)
-    today = now.astimezone(VIENNA).date()
-    current = get_open_shift(db,user_id)
+    local_now = now.astimezone(VIENNA)
+    today = local_now.date()
+    current = get_open_shift(db, user_id)
     flags = []
     if current:
         begin = parse_dt(current['started_at'])
-        if (now-begin).total_seconds() > 12*3600:
+        if (now - begin).total_seconds() > 12 * 3600:
             flags.append('Offene Buchung über 12 Stunden prüfen')
-        net,pause = shift_minutes(db,current,now.isoformat(timespec='seconds'))
+        net, pause = shift_minutes(db, current, now.isoformat(timespec='seconds'))
         if net >= 360 and pause < 30:
             flags.append('Dokumentierte Pausenzeit prüfen')
-    # Abweichungen nur an Tagen mit hinterlegtem Plan bewerten.
-    schedule = scheduled_week(db,user_id).get(today.weekday())
-    if schedule:
-        start_at = datetime.combine(today,
-                                    datetime.strptime(schedule['begins'],'%H:%M').time(),
-                                    tzinfo=VIENNA)
-        day_shifts = [r for r in db.execute(
-            'SELECT started_at FROM shifts WHERE user_id=? ORDER BY started_at DESC LIMIT 100',
-            (user_id,)) if parse_dt(r['started_at']).astimezone(VIENNA).date()==today]
-        if day_shifts:
-            earliest = min(parse_dt(r['started_at']).astimezone(VIENNA) for r in day_shifts)
-            if abs((earliest-start_at).total_seconds()) > 60*60:
-                flags.append('Startzeit weicht über 60 Minuten vom Plan ab')
-        elif now.astimezone(VIENNA) > start_at + timedelta(minutes=90):
-            flags.append('Für heute kein Arbeitsbeginn gebucht – bitte prüfen')
+
+    # Nur die eigene Planwoche auswerten. Vorherigen Tag berücksichtigen,
+    # falls eine geplante Nachtschicht über Mitternacht läuft.
+    plans = scheduled_week(db, user_id)
+    recent_starts = [
+        parse_dt(row['started_at']).astimezone(VIENNA)
+        for row in db.execute(
+            'SELECT started_at FROM shifts WHERE user_id=? '
+            'AND started_at>=? ORDER BY started_at DESC',
+            (user_id, (now - timedelta(days=4)).isoformat(timespec='seconds')))
+    ]
+    for planned_date in (today - timedelta(days=1), today):
+        schedule = plans.get(planned_date.weekday())
+        if not schedule:
+            continue
+        start = datetime.combine(planned_date,
+                                 datetime.strptime(schedule['begins'], '%H:%M').time(),
+                                 tzinfo=VIENNA)
+        crosses_midnight = time_to_minutes(schedule['ends']) <= time_to_minutes(schedule['begins'])
+        if planned_date != today and not crosses_midnight:
+            continue
+        end = datetime.combine(
+            planned_date + timedelta(days=1 if crosses_midnight else 0),
+            datetime.strptime(schedule['ends'], '%H:%M').time(),
+            tzinfo=VIENNA)
+        # Keine Warnung vor Dienstbeginn. Nach einer Nachtschicht nur bis
+        # 90 Minuten nach dem geplanten Ende auf ausbleibende Buchung prüfen.
+        if local_now <= start + timedelta(minutes=90):
+            continue
+        if planned_date != today and local_now > end + timedelta(minutes=90):
+            continue
+        same_day_starts = [dt for dt in recent_starts if dt.date() == planned_date]
+        if same_day_starts:
+            earliest = min(same_day_starts)
+            if abs((earliest - start).total_seconds()) > 60 * 60:
+                flags.append(
+                    f'{WEEKDAYS_DE[planned_date.weekday()]}: '
+                    'Startzeit weicht über 60 Minuten vom Plan ab')
+        else:
+            flags.append(
+                f'{WEEKDAYS_DE[planned_date.weekday()]}: '
+                'kein Arbeitsbeginn gebucht – bitte prüfen')
     return flags
 
 
