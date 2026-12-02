@@ -6,7 +6,7 @@ Interne Zeiterfassung als Übergangslösung für bis zu 30 aktive Konten in VZA7
 Die App erfasst **gebuchte** Arbeitszeiten, Pausen und Korrekturen. Sie ist
 **kein** automatischer Anwesenheitsnachweis und keine fertige Lohnabrechnung.
 
-## Funktionen (v1.11 – schrittweiser Ausbau)
+## Funktionen (v1.11.1 – schrittweiser Ausbau)
 
 - Stempelaktionen: Arbeitsbeginn, Pause starten/beenden, Feierabend
 - Serverseitig idempotente Stempelvorgänge bei erneut gesendeten Formularen
@@ -24,8 +24,8 @@ Die App erfasst **gebuchte** Arbeitszeiten, Pausen und Korrekturen. Sie ist
 - Eigene Stundenübersicht und monatlicher CSV-Export
 - Teamstatus für Administratoren mit Statusfilter (Dienst/Pause/Nicht eingestempelt)
 - Live-Teamseite mit Aktualisierung alle 30 Sekunden nur bei sichtbarem Tab
-- Individuelle Arbeitszeitpläne für sieben Wochentage (auch über Mitternacht)
-- Prüfhinweise zu lange offenen Buchungen, Pausen und Planabweichungen – ohne automatische Korrektur
+- Individuelle Arbeitszeitpläne für sieben Wochentage (auch über Mitternacht), mit privater Mitarbeiteransicht
+- Prüfhinweise zu lange offenen Buchungen, Pausen und Planabweichungen – ohne automatische Korrektur; Nachtschichten über Mitternacht berücksichtigt
 - Korrekturen durch Berechtigte mit Pflichtbegründung und Audit-Protokoll
 - Benutzerverwaltung für maximal 30 aktive Konten einschließlich Administratoren
 - Rollen: Mitarbeiter, Administrator, Superadministrator
