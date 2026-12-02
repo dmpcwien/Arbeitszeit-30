@@ -81,6 +81,57 @@ class ScheduleAndDeviationTests(unittest.TestCase):
             self.assertIsNone(app.get_open_shift(db, employee["id"]))
             self.assertEqual(db.execute("SELECT count(*) FROM shifts").fetchone()[0], 0)
 
+    def test_overnight_missing_start_alert_window(self):
+        with app.conn() as db:
+            admin, worker = self.accounts(db)
+            plan = [("", "")] * 7
+            plan[0] = ("22:00", "06:00")  # Monday into Tuesday
+            app.schedule_save(db, admin, worker["id"], plan)
+            cases = [
+                (datetime(2026, 11, 9, 21, 0, tzinfo=app.VIENNA), False),
+                (datetime(2026, 11, 9, 23, 40, tzinfo=app.VIENNA), True),
+                (datetime(2026, 11, 10, 2, 0, tzinfo=app.VIENNA), True),
+                (datetime(2026, 11, 10, 6, 30, tzinfo=app.VIENNA), True),
+                (datetime(2026, 11, 10, 8, 0, tzinfo=app.VIENNA), False),
+            ]
+            for at, expected in cases:
+                with self.subTest(at=at):
+                    flags = app.flags_for_user(db, worker["id"], at.astimezone(app.UTC))
+                    self.assertEqual(any("Montag: kein Arbeitsbeginn" in f for f in flags),
+                                     expected)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shifts").fetchone()[0], 0)
+
+    def test_booked_night_shift_does_not_trigger_false_missing_start(self):
+        with app.conn() as db:
+            admin, worker = self.accounts(db)
+            plan = [("", "")] * 7
+            plan[0] = ("22:00", "06:00")
+            app.schedule_save(db, admin, worker["id"], plan)
+            db.execute("INSERT INTO shifts(user_id,started_at,ended_at) VALUES(?,?,?)",
+                       (worker["id"], "2026-11-09T21:05:00+00:00",
+                        "2026-11-10T05:30:00+00:00"))
+            check_time = datetime(2026, 11, 10, 2, 0, tzinfo=app.VIENNA)
+            flags = app.flags_for_user(db, worker["id"], check_time.astimezone(app.UTC))
+            self.assertFalse(any("kein Arbeitsbeginn" in f for f in flags))
+            self.assertFalse(any("Startzeit weicht" in f for f in flags))
+
+    def test_personal_schedule_only_returns_own_week(self):
+        with app.conn() as db:
+            admin, worker = self.accounts(db)
+            other_password = app.create_user(db, None, "Weitere Person", "other@example.invalid")
+            other = db.execute("SELECT * FROM users WHERE email='other@example.invalid'").fetchone()
+            schedule_a = [("", "")] * 7
+            schedule_b = [("", "")] * 7
+            schedule_a[0] = ("08:00", "16:00")
+            schedule_b[0] = ("11:30", "19:30")
+            app.schedule_save(db, admin, worker["id"], schedule_a)
+            app.schedule_save(db, admin, other["id"], schedule_b)
+            page = app.my_schedule_page(db, worker)
+            self.assertIn("08:00", page)
+            self.assertNotIn("11:30", page)
+            self.assertNotIn("Weitere Person", page)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM shifts").fetchone()[0], 0)
+
     def test_schedule_page_escapes_names(self):
         with app.conn() as db:
             admin, worker = self.accounts(db)
