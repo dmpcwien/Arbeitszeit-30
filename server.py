@@ -583,34 +583,86 @@ def schedule_page(db, actor, target_id, csrf):
             '<a class="btn subtle" href="/admin">Zurück</a></p></form></section>')
 
 
+def my_schedule_page(db, user):
+    """Read-only personal schedule. Never disclose other employees' plans."""
+    items = scheduled_week(db, user['id'])
+    if not items:
+        return ('<h2>Mein Dienstplan</h2><section class="card">'
+                '<p>Für dein Konto ist noch kein Wochenplan hinterlegt.</p>'
+                '<p class="small muted">Die Verwaltung kann geplante Dienstzeiten '
+                'eintragen. Diese sind keine bestätigten Buchungen.</p></section>')
+    rows = '<tr><th>Wochentag</th><th>Beginn</th><th>Ende</th><th>Geplant</th></tr>'
+    for day, name in enumerate(WEEKDAYS_DE):
+        entry = items.get(day)
+        if entry:
+            duration = scheduled_duration(entry['begins'], entry['ends'])
+            rows += (f'<tr><td>{name}</td><td>{entry["begins"]}</td>'
+                     f'<td>{entry["ends"]}</td><td>{fmt_minutes(duration)}</td></tr>')
+        else:
+            rows += f'<tr><td>{name}</td><td>–</td><td>–</td><td>–</td></tr>'
+    return ('<h2>Mein Dienstplan</h2><section class="card">'
+            '<p class="small muted">Planzeiten sind unverbindliche Orientierung. '
+            'Pausen und tatsächliche Buchungen werden getrennt erfasst.</p>'
+            f'<div class="tablewrap"><table class="table">{rows}</table></div>'
+            '<p><a href="/calendar">Meine erfassten Zeiten ansehen</a></p></section>')
+
+
 def flags_for_user(db, user_id, now=None):
-    """Prüfhinweise, keine negativen Personal- oder Abwesenheitsbewertungen."""
+    """Read-only Hinweise für gebuchte Zeiten, einschließlich Nachtarbeit."""
     now = now or datetime.now(UTC)
-    today = now.astimezone(VIENNA).date()
-    current = get_open_shift(db,user_id)
+    local_now = now.astimezone(VIENNA)
+    today = local_now.date()
+    current = get_open_shift(db, user_id)
     flags = []
     if current:
         begin = parse_dt(current['started_at'])
-        if (now-begin).total_seconds() > 12*3600:
+        if (now - begin).total_seconds() > 12 * 3600:
             flags.append('Offene Buchung über 12 Stunden prüfen')
-        net,pause = shift_minutes(db,current,now.isoformat(timespec='seconds'))
+        net, pause = shift_minutes(db, current, now.isoformat(timespec='seconds'))
         if net >= 360 and pause < 30:
             flags.append('Dokumentierte Pausenzeit prüfen')
-    # Abweichungen nur an Tagen mit hinterlegtem Plan bewerten.
-    schedule = scheduled_week(db,user_id).get(today.weekday())
-    if schedule:
-        start_at = datetime.combine(today,
-                                    datetime.strptime(schedule['begins'],'%H:%M').time(),
-                                    tzinfo=VIENNA)
-        day_shifts = [r for r in db.execute(
-            'SELECT started_at FROM shifts WHERE user_id=? ORDER BY started_at DESC LIMIT 100',
-            (user_id,)) if parse_dt(r['started_at']).astimezone(VIENNA).date()==today]
-        if day_shifts:
-            earliest = min(parse_dt(r['started_at']).astimezone(VIENNA) for r in day_shifts)
-            if abs((earliest-start_at).total_seconds()) > 60*60:
-                flags.append('Startzeit weicht über 60 Minuten vom Plan ab')
-        elif now.astimezone(VIENNA) > start_at + timedelta(minutes=90):
-            flags.append('Für heute kein Arbeitsbeginn gebucht – bitte prüfen')
+
+    # Nur die eigene Planwoche auswerten. Vorherigen Tag berücksichtigen,
+    # falls eine geplante Nachtschicht über Mitternacht läuft.
+    plans = scheduled_week(db, user_id)
+    recent_starts = [
+        parse_dt(row['started_at']).astimezone(VIENNA)
+        for row in db.execute(
+            'SELECT started_at FROM shifts WHERE user_id=? '
+            'AND started_at>=? ORDER BY started_at DESC',
+            (user_id, (now - timedelta(days=4)).isoformat(timespec='seconds')))
+    ]
+    for planned_date in (today - timedelta(days=1), today):
+        schedule = plans.get(planned_date.weekday())
+        if not schedule:
+            continue
+        start = datetime.combine(planned_date,
+                                 datetime.strptime(schedule['begins'], '%H:%M').time(),
+                                 tzinfo=VIENNA)
+        crosses_midnight = time_to_minutes(schedule['ends']) <= time_to_minutes(schedule['begins'])
+        if planned_date != today and not crosses_midnight:
+            continue
+        end = datetime.combine(
+            planned_date + timedelta(days=1 if crosses_midnight else 0),
+            datetime.strptime(schedule['ends'], '%H:%M').time(),
+            tzinfo=VIENNA)
+        # Keine Warnung vor Dienstbeginn. Nach einer Nachtschicht nur bis
+        # 90 Minuten nach dem geplanten Ende auf ausbleibende Buchung prüfen.
+        if local_now <= start + timedelta(minutes=90):
+            continue
+        if planned_date != today and local_now > end + timedelta(minutes=90):
+            continue
+        same_day_starts = [dt for dt in recent_starts if dt.date() == planned_date]
+        if same_day_starts:
+            earliest = min(same_day_starts)
+            if abs((earliest - start).total_seconds()) > 60 * 60:
+                flags.append(
+                    f'{WEEKDAYS_DE[planned_date.weekday()]}: '
+                    'Startzeit weicht über 60 Minuten vom Plan ab')
+        else:
+            flags.append(
+                f'{WEEKDAYS_DE[planned_date.weekday()]}: '
+                'kein Arbeitsbeginn gebucht – bitte prüfen')
     return flags
 
 
@@ -766,7 +818,7 @@ def layout(title, content, user=None, csrf='', notice='', error=''):
         menu = (f'<nav><a href="/">Stempeluhr</a><a href="/records">Zeiten</a>'
                 + ('<a href="/team">Teamstatus</a><a href="/admin">Verwaltung</a><a href="/audit">Protokoll</a>' if user['role'] != 'employee' else '')
                 + ('<a href="/access">Zugriffsfreigaben</a>' if user['role'] == 'superadmin' else '')
-                + f'<a href="/calendar">Kalender</a><a href="/corrections">Korrekturen</a><a href="/security">Sicherheit</a><a href="/password">Passwort</a><form method="POST" action="/logout" class="inline">{csrf_input(csrf)}<button class="subtle" type="submit">Abmelden</button></form></nav>')
+                + f'<a href="/calendar">Kalender</a><a href="/my-schedule">Dienstplan</a><a href="/corrections">Korrekturen</a><a href="/security">Sicherheit</a><a href="/password">Passwort</a><form method="POST" action="/logout" class="inline">{csrf_input(csrf)}<button class="subtle" type="submit">Abmelden</button></form></nav>')
         menu = f'<div class="bar"><span class="small">{esc(user["name"])} · {role}</span>{menu}</div>'
     flash = ('<div class="flash">'+esc(notice)+'</div>' if notice else '') + ('<div class="flash err">'+esc(error)+'</div>' if error else '')
     script = ('<script src="/static/dashboard.js" defer></script>'
@@ -854,7 +906,8 @@ def dashboard(db, user, csrf):
             f'<section class="card hero"><h2>Aktueller Status</h2><div class="state {variant}">{esc(status)}</div>'
             f'<p class="small muted">Buchungszeit laut Server · Zeitzone Europa/Wien</p>'
             f'<div class="liveclock">{live}</div><div class="buttons primary-actions">{buttons}</div>{warn}{pending_notice}'
-            f'<p><a href="/corrections">Fehlende Buchung oder Korrektur beantragen</a></p></section>'
+            f'<p><a href="/corrections">Fehlende Buchung oder Korrektur beantragen</a>'
+      ' · <a href="/my-schedule">Meinen Dienstplan ansehen</a></p></section>'
             f'<div class="grid"><section class="card"><h2>Heute</h2>'
             f'<div class="metric">{fmt_minutes(today_minutes)}</div></section>'
             f'<section class="card"><h2>Diese Woche (Ist)</h2>'
@@ -1008,7 +1061,7 @@ def audit_page(db):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='Arbeitszeit30/1.10'
+    server_version='Arbeitszeit30/1.11.1'
     sys_version=''
 
     def log_message(self, format, *args):
@@ -1145,6 +1198,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/':
                 content=dashboard(db,user,csrf)
                 self.send_html(layout('Stempeluhr',content,user,csrf));return
+            if path=='/my-schedule':
+                self.send_html(layout('Mein Dienstplan',my_schedule_page(db,user),user,csrf));return
             if path=='/calendar':
                 month=params.get('month',[datetime.now(VIENNA).strftime('%Y-%m')])[0]
                 self.send_html(layout('Kalender',calendar_page(db,user,month),user,csrf));return

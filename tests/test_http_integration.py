@@ -144,6 +144,51 @@ class MehrbenutzerHttpTests(unittest.TestCase):
         self.assertNotIn("Testperson A", b_export)
         self.assertIn("Testperson B", b_export)
 
+    def test_five_independent_profiles_and_live_status_filters(self):
+        # Extend the existing three-user fixture to five real HTTP sessions.
+        with app.conn() as db:
+            for label, email in (
+                ("Testperson C", "c@example.invalid"),
+                ("Testperson D", "d@example.invalid"),
+            ):
+                self.passwords[email] = app.create_user(db, None, label, email)
+                db.execute("UPDATE users SET must_change=0 WHERE email=?", (email,))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM users").fetchone()[0], 5)
+
+        emails = ["a@example.invalid", "b@example.invalid",
+                  "c@example.invalid", "d@example.invalid"]
+        sessions = {email: self.login(email) for email in emails}
+        admin = self.login("admin@example.invalid")
+        for email in emails:
+            self.punch(sessions[email], email, "start")
+        status, team = self.request(admin, "/team?status=working")
+        self.assertEqual(status, 200)
+        for label in ("Testperson A", "Testperson B", "Testperson C", "Testperson D"):
+            self.assertIn(label, team)
+        self.assertIn("team-auto-refresh", team)
+
+        self.punch(sessions[emails[0]], emails[0], "pause")
+        self.punch(sessions[emails[1]], emails[1], "stop")
+        status, working = self.request(admin, "/team?status=working")
+        status2, paused = self.request(admin, "/team?status=paused")
+        self.assertEqual((status, status2), (200, 200))
+        self.assertIn("Testperson C", working)
+        self.assertIn("Testperson D", working)
+        self.assertNotIn("<td>Testperson A</td>", working)
+        self.assertIn("Testperson A", paused)
+        self.assertNotIn("<td>Testperson D</td>", paused)
+        for email in emails:
+            status, records = self.request(sessions[email], "/records")
+            self.assertEqual(status, 200)
+            expected = "Testperson " + chr(ord("A") + emails.index(email))
+            self.assertIn(expected, records)
+            for other in ("Testperson A", "Testperson B", "Testperson C", "Testperson D"):
+                if other != expected:
+                    self.assertNotIn(other, records)
+        with app.conn() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM shifts").fetchone()[0], 4)
+            self.assertEqual(db.execute("SELECT count(*) FROM shifts WHERE ended_at IS NULL").fetchone()[0], 3)
+
     def test_authenticated_timer_script_and_no_guest_access(self):
         user = self.login("a@example.invalid")
         status, script = self.request(user, "/static/dashboard.js")
