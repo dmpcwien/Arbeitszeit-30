@@ -1061,7 +1061,7 @@ def audit_page(db):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version='Arbeitszeit30/1.10'
+    server_version='Arbeitszeit30/1.11.1'
     sys_version=''
 
     def log_message(self, format, *args):
