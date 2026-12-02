@@ -583,6 +583,30 @@ def schedule_page(db, actor, target_id, csrf):
             '<a class="btn subtle" href="/admin">Zurück</a></p></form></section>')
 
 
+def my_schedule_page(db, user):
+    """Read-only personal schedule. Never disclose other employees' plans."""
+    items = scheduled_week(db, user['id'])
+    if not items:
+        return ('<h2>Mein Dienstplan</h2><section class="card">'
+                '<p>Für dein Konto ist noch kein Wochenplan hinterlegt.</p>'
+                '<p class="small muted">Die Verwaltung kann geplante Dienstzeiten '
+                'eintragen. Diese sind keine bestätigten Buchungen.</p></section>')
+    rows = '<tr><th>Wochentag</th><th>Beginn</th><th>Ende</th><th>Geplant</th></tr>'
+    for day, name in enumerate(WEEKDAYS_DE):
+        entry = items.get(day)
+        if entry:
+            duration = scheduled_duration(entry['begins'], entry['ends'])
+            rows += (f'<tr><td>{name}</td><td>{entry["begins"]}</td>'
+                     f'<td>{entry["ends"]}</td><td>{fmt_minutes(duration)}</td></tr>')
+        else:
+            rows += f'<tr><td>{name}</td><td>–</td><td>–</td><td>–</td></tr>'
+    return ('<h2>Mein Dienstplan</h2><section class="card">'
+            '<p class="small muted">Planzeiten sind unverbindliche Orientierung. '
+            'Pausen und tatsächliche Buchungen werden getrennt erfasst.</p>'
+            f'<div class="tablewrap"><table class="table">{rows}</table></div>'
+            '<p><a href="/calendar">Meine erfassten Zeiten ansehen</a></p></section>')
+
+
 def flags_for_user(db, user_id, now=None):
     """Read-only Hinweise für gebuchte Zeiten, einschließlich Nachtarbeit."""
     now = now or datetime.now(UTC)
@@ -794,7 +818,7 @@ def layout(title, content, user=None, csrf='', notice='', error=''):
         menu = (f'<nav><a href="/">Stempeluhr</a><a href="/records">Zeiten</a>'
                 + ('<a href="/team">Teamstatus</a><a href="/admin">Verwaltung</a><a href="/audit">Protokoll</a>' if user['role'] != 'employee' else '')
                 + ('<a href="/access">Zugriffsfreigaben</a>' if user['role'] == 'superadmin' else '')
-                + f'<a href="/calendar">Kalender</a><a href="/corrections">Korrekturen</a><a href="/security">Sicherheit</a><a href="/password">Passwort</a><form method="POST" action="/logout" class="inline">{csrf_input(csrf)}<button class="subtle" type="submit">Abmelden</button></form></nav>')
+                + f'<a href="/calendar">Kalender</a><a href="/my-schedule">Dienstplan</a><a href="/corrections">Korrekturen</a><a href="/security">Sicherheit</a><a href="/password">Passwort</a><form method="POST" action="/logout" class="inline">{csrf_input(csrf)}<button class="subtle" type="submit">Abmelden</button></form></nav>')
         menu = f'<div class="bar"><span class="small">{esc(user["name"])} · {role}</span>{menu}</div>'
     flash = ('<div class="flash">'+esc(notice)+'</div>' if notice else '') + ('<div class="flash err">'+esc(error)+'</div>' if error else '')
     script = ('<script src="/static/dashboard.js" defer></script>'
@@ -882,7 +906,8 @@ def dashboard(db, user, csrf):
             f'<section class="card hero"><h2>Aktueller Status</h2><div class="state {variant}">{esc(status)}</div>'
             f'<p class="small muted">Buchungszeit laut Server · Zeitzone Europa/Wien</p>'
             f'<div class="liveclock">{live}</div><div class="buttons primary-actions">{buttons}</div>{warn}{pending_notice}'
-            f'<p><a href="/corrections">Fehlende Buchung oder Korrektur beantragen</a></p></section>'
+            f'<p><a href="/corrections">Fehlende Buchung oder Korrektur beantragen</a>'
+      ' · <a href="/my-schedule">Meinen Dienstplan ansehen</a></p></section>'
             f'<div class="grid"><section class="card"><h2>Heute</h2>'
             f'<div class="metric">{fmt_minutes(today_minutes)}</div></section>'
             f'<section class="card"><h2>Diese Woche (Ist)</h2>'
@@ -1173,6 +1198,8 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/':
                 content=dashboard(db,user,csrf)
                 self.send_html(layout('Stempeluhr',content,user,csrf));return
+            if path=='/my-schedule':
+                self.send_html(layout('Mein Dienstplan',my_schedule_page(db,user),user,csrf));return
             if path=='/calendar':
                 month=params.get('month',[datetime.now(VIENNA).strftime('%Y-%m')])[0]
                 self.send_html(layout('Kalender',calendar_page(db,user,month),user,csrf));return
